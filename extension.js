@@ -458,7 +458,10 @@ function extractVisualReference(lineText) {
     return null;
   }
 
-  const tokens = remainder.split(/\s+/);
+  // A trailing `:` opens a block (e.g. an ATL transform) on following lines; it's not part of the alias.
+  const remainderWithoutBlockColon = remainder.replace(/:\s*$/, '');
+
+  const tokens = remainderWithoutBlockColon.split(/\s+/);
   const aliasTokens = [];
   for (const token of tokens) {
     if (CONTROL_KEYWORDS.has(token.toLowerCase())) {
@@ -471,7 +474,7 @@ function extractVisualReference(lineText) {
     return null;
   }
 
-  const aliasSlice = getAliasSlice(remainder);
+  const aliasSlice = getAliasSlice(remainderWithoutBlockColon);
 
   return {
     kind,
