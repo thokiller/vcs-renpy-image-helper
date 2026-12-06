@@ -129,9 +129,17 @@ It will:
 - Use `npx` to run `@vscode/vsce`
 - Build a `.vsix` package in this folder
 
-If you push a tag like `v0.0.5` to GitHub, the repository's release workflow will build the extension automatically and attach the generated `.vsix` to the matching GitHub Release.
+To publish a release on GitHub:
 
-The `v` prefix matters here. A tag named `0.0.5` will not match the workflow trigger.
+1. Open **Actions** and select **Build and Publish VSIX**.
+2. Select **Run workflow**, choose the branch to release, and enter a new tag such as `v0.0.11`.
+3. Run the workflow. It updates `package.json`, commits the change to that branch, creates the matching tag, and publishes the VSIX to a GitHub Release.
+
+Choose a version newer than the installed version. The workflow needs permission to write to the selected branch and create tags; branch protection may prevent the commit. Pull the release commit locally before making further changes.
+
+You can still publish by pushing a tag manually, but first commit the matching version in `package.json`. For example, `v0.0.11` must point to a commit with version `0.0.11`. The workflow rejects mismatches. It does not repair existing releases or tags, so publish a new version to fix an older mismatched release.
+
+If publishing fails after the release commit and tag are pushed, use **Re-run failed jobs** on the workflow run to retry the build.
 
 ## License
 

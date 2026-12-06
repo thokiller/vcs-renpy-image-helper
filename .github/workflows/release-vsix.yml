@@ -7,15 +7,77 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Tag to build and publish, for example v0.0.5'
-        required: false
-        default: ''
+        description: 'New release tag, for example v0.0.11'
+        required: true
 
 permissions:
   contents: write
 
 jobs:
+  prepare:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+
+    env:
+      TAG_NAME: ${{ inputs.tag_name }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Prepare release commit and tag
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF_TYPE -ne 'branch') {
+            throw 'Select a branch when running this workflow.'
+          }
+          if ($env:TAG_NAME -cnotmatch '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$') {
+            throw 'The release tag must be a version such as v0.0.11.'
+          }
+          git show-ref --verify --quiet "refs/tags/$env:TAG_NAME"
+          if ($LASTEXITCODE -eq 0) {
+            throw "Tag $env:TAG_NAME already exists."
+          }
+          if ($LASTEXITCODE -ne 1) {
+            throw 'Could not check existing tags.'
+          }
+          npm.cmd version $env:TAG_NAME.Substring(1) --no-git-tag-version --ignore-scripts
+          if ($LASTEXITCODE -ne 0) {
+            throw 'Could not update the manifest version.'
+          }
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ("v$version" -cne $env:TAG_NAME) {
+            throw "Manifest version $version does not match tag $env:TAG_NAME."
+          }
+          git config user.name "github-actions[bot]"
+          if ($LASTEXITCODE -ne 0) { throw 'Could not configure the release author name.' }
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          if ($LASTEXITCODE -ne 0) { throw 'Could not configure the release author email.' }
+          git add package.json
+          if ($LASTEXITCODE -ne 0) { throw 'Could not stage the release version.' }
+          git commit -m "Release $env:TAG_NAME"
+          if ($LASTEXITCODE -ne 0) {
+            throw 'Could not commit the release version.'
+          }
+          git tag "$env:TAG_NAME"
+          if ($LASTEXITCODE -ne 0) {
+            throw 'Could not create the release tag.'
+          }
+          git push --atomic origin "HEAD:refs/heads/$env:GITHUB_REF_NAME" "refs/tags/$env:TAG_NAME"
+          if ($LASTEXITCODE -ne 0) {
+            throw 'Could not push the release commit and tag. Check branch protection and workflow permissions.'
+          }
+
   build:
+    needs: prepare
+    if: ${{ !cancelled() && (needs.prepare.result == 'success' || (github.event_name == 'push' && needs.prepare.result == 'skipped')) }}
     runs-on: windows-latest
 
     env:
@@ -23,13 +85,23 @@ jobs:
       TAG_NAME: ${{ inputs.tag_name || github.ref_name }}
 
     steps:
-      - name: Checkout repository
+      - name: Checkout release tag
         uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.TAG_NAME }}
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 20
+
+      - name: Verify tag matches manifest
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ("v$version" -cne $env:TAG_NAME) {
+            throw "Manifest version $version does not match tag $env:TAG_NAME."
+          }
 
       - name: Package extension
         run: npx --yes @vscode/vsce package --allow-missing-repository --out renpy-image-preview-$env:TAG_NAME.vsix
@@ -45,7 +117,6 @@ jobs:
           if-no-files-found: error
 
       - name: Upload VSIX to GitHub Release
-        if: github.event_name == 'push'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.TAG_NAME }}
