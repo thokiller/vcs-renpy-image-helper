@@ -664,7 +664,7 @@ async function buildIndex(workspaceFolder) {
     if (!folder || folder.uri.toString() !== key || isIgnoredScriptUri(uri)) {
       continue;
     }
-    const document = await vscode.workspace.openTextDocument(uri);
+    const document = await readScriptDocument(uri);
     for (let lineNumber = 0; lineNumber < document.lineCount; lineNumber += 1) {
       const line = document.lineAt(lineNumber).text;
       const layered = /^\s*layeredimage\s+([^\s:]+)\s*:\s*(?:#.*)?$/.exec(line);
@@ -694,6 +694,23 @@ async function buildIndex(workspaceFolder) {
   });
 
   return index;
+}
+
+async function readScriptDocument(uri) {
+  const openDocument = vscode.workspace.textDocuments.find((document) => document.uri.toString() === uri.toString());
+  if (openDocument) {
+    return openDocument;
+  }
+
+  // Opening every script through VS Code can evict documents and invalidate the index being built.
+  const text = await fs.promises.readFile(uri.fsPath, 'utf8');
+  const lines = text.split(/\r?\n/);
+  return {
+    uri,
+    fileName: uri.fsPath,
+    lineCount: lines.length,
+    lineAt: (lineNumber) => ({ text: lines[lineNumber] })
+  };
 }
 
 async function indexImages(directoryPath, workspaceRoot, index) {
@@ -968,7 +985,7 @@ async function collectMissingImageReferences(state, progress) {
 
   for (let index = 0; index < files.length; index += 1) {
     const uri = files[index];
-    const document = await vscode.workspace.openTextDocument(uri);
+    const document = await readScriptDocument(uri);
     const workspaceFolder = vscode.workspace.getWorkspaceFolder(uri);
     const relativePath = workspaceFolder
       ? path.relative(workspaceFolder.uri.fsPath, uri.fsPath).replace(/\\/g, '/')
