@@ -103,6 +103,7 @@ To reduce repeated scan cost, the missing-image overview results are cached for 
 - `Ren'Py: Rescan Missing Static Images` bypasses cache and rebuilds immediately.
 - If you have unsaved changes in supported `.rpy` or `.rpym` files, the overview bypasses the saved-state cache for that run.
 - Scans use unsaved text from open editors and read closed scripts directly from disk, without opening hundreds of VS Code documents.
+- Saved documents being closed or evicted by VS Code do not rebuild the image index. Discarded unsaved changes still invalidate it.
 - The rescan action is also available as a title button in editor/webview contexts.
 
 Default search roots:

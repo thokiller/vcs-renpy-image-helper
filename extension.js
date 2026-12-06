@@ -200,9 +200,11 @@ function activate(context) {
       }
     }),
     vscode.workspace.onDidCloseTextDocument((document) => {
+      const wasDirty = document.isDirty || state.dirtyDocuments.has(document.uri.toString());
       clearDocumentDirty(state, document.uri);
       diagnostics.delete(document.uri);
-      if (isSupportedDocument(document)) {
+      // Evicting a saved document does not change the on-disk declarations.
+      if (wasDirty && isSupportedDocument(document)) {
         invalidateIndexes(state);
         void refreshAllDiagnostics(state, diagnostics);
       }
@@ -1045,6 +1047,9 @@ async function refreshDocumentDiagnostics(document, state, diagnostics) {
   const revision = state.indexRevision;
 
   for (let lineNumber = 0; lineNumber < document.lineCount; lineNumber += 1) {
+    if (revision !== state.indexRevision || document.isClosed) {
+      return;
+    }
     const line = document.lineAt(lineNumber);
     const reference = extractVisualReference(line.text);
     if (!reference || reference.isDynamic) {
@@ -1075,7 +1080,7 @@ async function refreshDocumentDiagnostics(document, state, diagnostics) {
     documentDiagnostics.push(diagnostic);
   }
 
-  if (revision === state.indexRevision) {
+  if (revision === state.indexRevision && !document.isClosed) {
     diagnostics.set(document.uri, documentDiagnostics);
   }
 }
