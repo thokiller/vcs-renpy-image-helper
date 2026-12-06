@@ -80,7 +80,7 @@
         "renpyImagePreview.markMissingImages": {
           "type": "boolean",
           "default": true,
-          "description": "Show a warning diagnostic on show/scene image names that do not resolve to an existing file. Dynamic expression-based references are ignored."
+          "description": "Show potential missing-image warnings for static show/scene names not found in configured roots or declarations. Dynamic expression-based and uncertain attribute references are ignored."
         },
         "renpyImagePreview.ignoredStaticImageNames": {
           "type": "array",

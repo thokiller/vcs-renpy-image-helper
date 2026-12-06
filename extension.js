@@ -158,21 +158,23 @@ function activate(context) {
   });
 
   const refreshIndexCommand = vscode.commands.registerCommand('renpyImagePreview.refreshIndex', async () => {
-    state.cache.clear();
-    clearMissingScanCache(state);
+    invalidateIndexes(state);
     void refreshAllDiagnostics(state, diagnostics);
     vscode.window.showInformationMessage('Ren\'Py image preview index cleared. It will rebuild on the next hover or preview command.');
   });
 
   const watcher = vscode.workspace.createFileSystemWatcher('**/*.{png,jpg,jpeg,webp,gif,bmp}');
   const invalidateCache = () => {
-    state.cache.clear();
-    clearMissingScanCache(state);
+    invalidateIndexes(state);
     void refreshAllDiagnostics(state, diagnostics);
   };
   watcher.onDidCreate(invalidateCache);
   watcher.onDidChange(invalidateCache);
   watcher.onDidDelete(invalidateCache);
+  const scriptWatcher = vscode.workspace.createFileSystemWatcher('**/*.{rpy,rpym}');
+  scriptWatcher.onDidCreate(invalidateCache);
+  scriptWatcher.onDidChange(invalidateCache);
+  scriptWatcher.onDidDelete(invalidateCache);
 
   context.subscriptions.push(
     diagnostics,
@@ -184,23 +186,31 @@ function activate(context) {
     }),
     vscode.workspace.onDidChangeTextDocument((event) => {
       markDocumentDirty(state, event.document.uri);
-      void refreshDocumentDiagnostics(event.document, state, diagnostics);
+      if (isSupportedDocument(event.document)) {
+        invalidateIndexes(state);
+        void refreshAllDiagnostics(state, diagnostics);
+      }
       updateInsertImageStatusButton();
     }),
     vscode.workspace.onDidSaveTextDocument((document) => {
       clearDocumentDirty(state, document.uri);
-      clearMissingScanCache(state);
-      void refreshDocumentDiagnostics(document, state, diagnostics);
+      if (isSupportedDocument(document)) {
+        invalidateIndexes(state);
+        void refreshAllDiagnostics(state, diagnostics);
+      }
     }),
     vscode.workspace.onDidCloseTextDocument((document) => {
       clearDocumentDirty(state, document.uri);
       diagnostics.delete(document.uri);
+      if (isSupportedDocument(document)) {
+        invalidateIndexes(state);
+        void refreshAllDiagnostics(state, diagnostics);
+      }
       updateInsertImageStatusButton();
     }),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (event.affectsConfiguration('renpyImagePreview')) {
-        state.cache.clear();
-        clearMissingScanCache(state);
+        invalidateIndexes(state);
         void refreshAllDiagnostics(state, diagnostics);
       }
       updateMissingListStatusButton();
@@ -228,7 +238,8 @@ function activate(context) {
     rescanMissingImagesCommand,
     copyImageNameCommand,
     refreshIndexCommand,
-    watcher
+    watcher,
+    scriptWatcher
   );
 }
 
@@ -237,9 +248,16 @@ function deactivate() {}
 function createState() {
   return {
     cache: new Map(),
+    indexRevision: 0,
     missingScanCache: null,
     dirtyDocuments: new Set()
   };
+}
+
+function invalidateIndexes(state) {
+  state.indexRevision += 1;
+  state.cache.clear();
+  clearMissingScanCache(state);
 }
 
 function isIgnoredScriptUri(uri) {
@@ -507,19 +525,49 @@ async function resolveReference(document, reference, state) {
     return {
       alias: reference.alias,
       matches: [],
-      suggestions: []
+      suggestions: [],
+      status: 'uncertain',
+      reason: 'The document is outside a workspace, so image names cannot be checked.'
     };
   }
 
   const index = await getOrBuildIndex(workspaceFolder, state);
   const normalizedAlias = normalizeKey(reference.alias);
-  const matches = index.byBaseName.get(normalizedAlias) || [];
-
-  if (matches.length > 0) {
+  const declarations = index.declarations.get(normalizedAlias);
+  if (declarations) {
+    const matches = declarations.length === 1 ? resolveDeclaredImage(declarations[0], index, new Set([normalizedAlias])) : [];
     return {
       alias: reference.alias,
       matches,
-      suggestions: []
+      suggestions: [],
+      status: matches.length ? 'matched' : 'declared',
+      reason: 'This image is explicitly declared, but its displayable cannot be resolved to a single indexed file.'
+    };
+  }
+
+  const matches = index.byBaseName.get(normalizedAlias) || [];
+  if (matches.length > 0) {
+    return { alias: reference.alias, matches, suggestions: [], status: 'matched' };
+  }
+
+  const parts = normalizedAlias.split(' ');
+  const positive = parts.slice(1).filter((part) => !part.startsWith('-'));
+  const negative = parts.slice(1).filter((part) => part.startsWith('-')).map((part) => part.slice(1));
+  const candidates = [...new Set([...index.byBaseName.keys(), ...index.declarations.keys()])].filter((name) => {
+    const candidate = name.split(' ');
+    return candidate[0] === parts[0]
+      && positive.every((part) => candidate.slice(1).includes(part))
+      && negative.every((part) => !candidate.slice(1).includes(part));
+  });
+  if (candidates.length > 0 || negative.length > 0 || index.layeredTags.has(parts[0])) {
+    return {
+      alias: reference.alias,
+      matches: [],
+      suggestions: [],
+      status: 'uncertain',
+      reason: candidates.length
+        ? `Attribute-based resolution depends on runtime state. Possible names: ${candidates.join(', ')}.`
+        : 'Attribute-based resolution depends on runtime state and cannot be verified.'
     };
   }
 
@@ -543,20 +591,60 @@ async function resolveReference(document, reference, state) {
   return {
     alias: reference.alias,
     matches: [],
-    suggestions
+    suggestions,
+    status: 'missing'
   };
+}
+
+function resolveDeclaredImage(declaration, index, seen) {
+  if (!declaration.target) {
+    return [];
+  }
+  const target = declaration.target.replace(/\\/g, '/');
+  const files = index.allEntries.filter((entry) => (
+    entry.relativePath === target || entry.relativePath === `game/${target}`
+  ));
+  if (files.length === 1) {
+    return files;
+  }
+  const name = normalizeKey(target);
+  if (seen.has(name)) {
+    return [];
+  }
+  seen.add(name);
+  const declarations = index.declarations.get(name);
+  if (declarations) {
+    return declarations.length === 1 ? resolveDeclaredImage(declarations[0], index, seen) : [];
+  }
+  return index.byBaseName.get(name) || [];
 }
 
 async function getOrBuildIndex(workspaceFolder, state) {
   const key = workspaceFolder.uri.toString();
-  const cached = state.cache.get(key);
-  if (cached) {
-    return cached;
+  const revision = state.indexRevision;
+  let pending = state.cache.get(key);
+  if (!pending) {
+    pending = buildIndex(workspaceFolder);
+    state.cache.set(key, pending);
   }
+  try {
+    const index = await pending;
+    return revision === state.indexRevision ? index : getOrBuildIndex(workspaceFolder, state);
+  } catch (error) {
+    if (state.cache.get(key) === pending) {
+      state.cache.delete(key);
+    }
+    throw error;
+  }
+}
 
+async function buildIndex(workspaceFolder) {
+  const key = workspaceFolder.uri.toString();
   const index = {
     byBaseName: new Map(),
-    allEntries: []
+    allEntries: [],
+    declarations: new Map(),
+    layeredTags: new Set()
   };
 
   const config = vscode.workspace.getConfiguration('renpyImagePreview', workspaceFolder.uri);
@@ -570,13 +658,41 @@ async function getOrBuildIndex(workspaceFolder, state) {
     await indexImages(rootPath, workspaceFolder.uri.fsPath, index);
   }
 
+  const scripts = await vscode.workspace.findFiles('**/*.{rpy,rpym}', '**/renpy/**');
+  for (const uri of scripts) {
+    const folder = vscode.workspace.getWorkspaceFolder(uri);
+    if (!folder || folder.uri.toString() !== key || isIgnoredScriptUri(uri)) {
+      continue;
+    }
+    const document = await vscode.workspace.openTextDocument(uri);
+    for (let lineNumber = 0; lineNumber < document.lineCount; lineNumber += 1) {
+      const line = document.lineAt(lineNumber).text;
+      const layered = /^\s*layeredimage\s+([^\s:]+)\s*:\s*(?:#.*)?$/.exec(line);
+      if (layered) {
+        index.layeredTags.add(layered[1]);
+        const declarations = index.declarations.get(layered[1]) || [];
+        declarations.push({ target: null });
+        index.declarations.set(layered[1], declarations);
+        continue;
+      }
+      const match = /^\s*image\s+([^\s=:]+(?:\s+[^\s=:]+)*)\s*(?:=\s*(.*)|:\s*(?:#.*)?$)/.exec(line);
+      if (!match) {
+        continue;
+      }
+      const name = normalizeKey(match[1]);
+      const literal = /^(['"])([^'"\\]*)\1\s*(?:#.*)?$/.exec(match[2] || '');
+      const declarations = index.declarations.get(name) || [];
+      declarations.push({ target: literal ? literal[2] : null });
+      index.declarations.set(name, declarations);
+    }
+  }
+
   index.allEntries.sort((left, right) => {
     const leftKey = `${left.baseName}\u0000${left.relativePath}`.toLowerCase();
     const rightKey = `${right.baseName}\u0000${right.relativePath}`.toLowerCase();
     return leftKey.localeCompare(rightKey);
   });
 
-  state.cache.set(key, index);
   return index;
 }
 
@@ -595,7 +711,7 @@ async function indexImages(directoryPath, workspaceRoot, index) {
     }
 
     const baseName = path.basename(entry.name, extension);
-    const normalized = normalizeKey(baseName);
+    const normalized = normalizeKey(baseName.toLowerCase());
     const relativePath = path.relative(workspaceRoot, fullPath).replace(/\\/g, '/');
     const fileEntry = {
       uri: vscode.Uri.file(fullPath),
@@ -614,7 +730,6 @@ async function indexImages(directoryPath, workspaceRoot, index) {
 
 function normalizeKey(value) {
   return value
-    .replace(/[._-]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -664,19 +779,19 @@ async function showMissingImageOverview(state, forceRescan) {
   }
 
   if (scanResult.entries.length === 0) {
-    vscode.window.showInformationMessage('No missing static show/scene images were found in the workspace.');
+    vscode.window.showInformationMessage('No potentially missing static show/scene images were found in the workspace.');
     return;
   }
 
   const quickPickItems = scanResult.entries.map((entry) => ({
     label: `${entry.kind} ${entry.alias}`,
     description: `${entry.relativePath}:${entry.lineNumber + 1}`,
-    detail: entry.lineText.trim(),
+    detail: `${entry.lineText.trim()} — may be registered dynamically`,
     entry
   }));
 
   const selection = await vscode.window.showQuickPick(quickPickItems, {
-    title: `Missing static images (${quickPickItems.length})`,
+    title: `Potentially missing static images (${quickPickItems.length})`,
     placeHolder: 'Select an entry to jump to its file and line',
     matchOnDescription: true,
     matchOnDetail: true
@@ -879,7 +994,7 @@ async function collectMissingImageReferences(state, progress) {
       }
 
       const resolution = await resolveReference(document, reference, state);
-      if (resolution.matches.length > 0) {
+      if (resolution.status !== 'missing') {
         continue;
       }
 
@@ -910,6 +1025,7 @@ async function refreshDocumentDiagnostics(document, state, diagnostics) {
   }
 
   const documentDiagnostics = [];
+  const revision = state.indexRevision;
 
   for (let lineNumber = 0; lineNumber < document.lineCount; lineNumber += 1) {
     const line = document.lineAt(lineNumber);
@@ -923,7 +1039,7 @@ async function refreshDocumentDiagnostics(document, state, diagnostics) {
     }
 
     const resolution = await resolveReference(document, reference, state);
-    if (resolution.matches.length > 0) {
+    if (resolution.status !== 'missing') {
       continue;
     }
 
@@ -935,14 +1051,16 @@ async function refreshDocumentDiagnostics(document, state, diagnostics) {
     );
     const diagnostic = new vscode.Diagnostic(
       range,
-      `Ren'Py image not found: ${reference.alias}`,
+      `Ren'Py image not found in configured image roots or static declarations: ${reference.alias}. It may be registered dynamically.`,
       vscode.DiagnosticSeverity.Warning
     );
     diagnostic.source = 'Ren\'Py Image Preview';
     documentDiagnostics.push(diagnostic);
   }
 
-  diagnostics.set(document.uri, documentDiagnostics);
+  if (revision === state.indexRevision) {
+    diagnostics.set(document.uri, documentDiagnostics);
+  }
 }
 
 function buildDynamicHover(reference, range) {
@@ -980,8 +1098,10 @@ function buildHover(reference, resolution, range) {
     if (resolution.matches.length > listedMatches.length) {
       markdown.appendMarkdown(`- +${resolution.matches.length - listedMatches.length} more\n`);
     }
+  } else if (resolution.status === 'declared' || resolution.status === 'uncertain') {
+    markdown.appendMarkdown(`\n${resolution.reason}\n`);
   } else {
-    markdown.appendMarkdown('\nImage not found in configured search roots.\n');
+    markdown.appendMarkdown('\nImage not found in configured search roots or static declarations; it may be registered dynamically.\n');
     if (resolution.suggestions.length > 0) {
       markdown.appendMarkdown('\nClosest matches:\n');
       for (const suggestion of resolution.suggestions) {
@@ -1023,7 +1143,9 @@ function renderPreviewHtml(webview, reference, resolution) {
   const firstMatch = resolution.matches[0];
   const imageMarkup = firstMatch
     ? `<img src="${webview.asWebviewUri(firstMatch.uri)}" alt="${escapeHtml(reference.alias)}" />`
-    : '<div class="missing">No exact image match found.</div>';
+    : `<div class="missing">${escapeHtml(resolution.status === 'declared' || resolution.status === 'uncertain'
+      ? resolution.reason
+      : 'No exact image match found in configured roots or static declarations. It may be registered dynamically.')}</div>`;
 
   const matchList = resolution.matches.length > 0
     ? resolution.matches.map((match) => `<li>${escapeHtml(match.relativePath)}</li>`).join('')
@@ -1104,7 +1226,7 @@ function renderPreviewHtml(webview, reference, resolution) {
 
 function renderImageInsertPickerHtml(webview, entries) {
   const serializedEntries = JSON.stringify(entries.map((entry) => ({
-    imageName: entry.baseName,
+    imageName: normalizeKey(entry.baseName.toLowerCase()),
     relativePath: entry.relativePath,
     previewUri: webview.asWebviewUri(entry.uri).toString()
   })));

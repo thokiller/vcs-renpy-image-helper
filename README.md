@@ -8,8 +8,8 @@ This VS Code extension previews project images referenced by Ren'Py `show` and `
 - Use the light bulb on a `show` or `scene` line to open a searchable image selector.
 - Use the status bar button `Insert Ren'Py Image` on any supported `.rpy` or `.rpym` file.
 - Run `Ren'Py: Show Image Preview` to open a larger side panel for the current line.
-- Run `Ren'Py: List Missing Static Images` to scan all `.rpy`/`.rpym` files and open a quick navigation list of unresolved static `show`/`scene` lines.
-- If no exact image exists, the popup and panel show that clearly and list close filename matches when available.
+- Run `Ren'Py: List Missing Static Images` to scan all `.rpy`/`.rpym` files and open a quick navigation list of potentially unresolved static `show`/`scene` lines.
+- If no image name is found, the popup and panel explain the limitation and list close filename matches when available.
 
 ## Insert image selector
 
@@ -47,9 +47,11 @@ The extension:
 
 1. Parses the current line for a `show` or `scene` statement.
 2. Removes common Ren'Py control keywords such as `at`, `with`, `behind`, and `zorder`.
-3. Searches configured image roots for a file whose basename matches the remaining alias.
+3. Checks explicit image declarations and automatically registered image names from configured image roots.
 
-Exact matching is case-sensitive: `show Sylvi test1` does not match `sylvi test1.png`. A case mismatch is shown as missing in previews, editor warnings, and the missing-image list. Close-match suggestions and image picker searches remain case-insensitive.
+Automatic image names use the lowercase filename basename: `Sylvi sex face sitting.webp` defines `sylvi sex face sitting`, not `Sylvi sex face sitting`. Explicit `image` names remain case-sensitive and take precedence over automatic names. Image file paths are not changed, and the picker inserts the lowercase automatic name. Close-match suggestions and picker searches are case-insensitive.
+
+The extension reads static `image` and `layeredimage` declarations across workspace scripts, including simple quoted file paths and image-name aliases where they can be resolved. Other declared displayables are recognized but may not have a preview. Ren'Py can also select an image using attributes and the images currently showing; when a partial or reordered name could match, or layered-image attributes are used, the extension marks the result as uncertain instead of warning that it is missing.
 
 Example:
 
@@ -66,7 +68,7 @@ Example:
 
 ## Missing image warnings
 
-If `renpyImagePreview.markMissingImages` is enabled, the extension adds a warning squiggle to static `show` and `scene` image names that do not resolve to a real file.
+If `renpyImagePreview.markMissingImages` is enabled, the extension adds a warning squiggle to static `show` and `scene` names not found in configured image roots or static declarations. These are potential misses, not confirmed errors: images can also be registered dynamically.
 
 If `renpyImagePreview.markMissingImages` is disabled, the extension still shows hover previews and missing-image information in the popup, but it will not add warning markers in the editor.
 
@@ -91,7 +93,7 @@ For easier access, the same command is also available as:
 This command:
 
 - Runs on demand (manual trigger)
-- Scans workspace Ren'Py files for static `show`/`scene` references with no matching image file
+- Scans workspace Ren'Py files for static `show`/`scene` references with no known matching image name
 - Shows the results in a quick-pick list
 - Lets you click an entry to jump directly to the file and line
 
@@ -194,4 +196,5 @@ Installing a newer `.vsix` replaces the older version.
 - `show screen ...` is ignored because it targets Ren'Py screen UI definitions rather than image files.
 - Fully commented lines (for example `# show ...` or `# scene ...`) are ignored by previews, warnings, and the missing-image overview.
 - Files under the workspace `renpy/` engine folder are ignored by default for validation and missing-image overview scanning.
-- Matching is filename-based. If the script alias differs from the actual asset filename, the extension will show no exact match and may offer close matches.
+- Static analysis cannot fully evaluate Python, dynamically registered images, layered images, conditional declarations, or Ren'Py's runtime attribute state. Missing warnings and overview entries are potential misses; use Ren'Py Lint to check the game.
+- Only files in configured image roots can be previewed, including files used by explicit declarations. A declared displayable may be valid even when it cannot be previewed.
