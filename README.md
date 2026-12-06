@@ -49,6 +49,8 @@ The extension:
 2. Removes common Ren'Py control keywords such as `at`, `with`, `behind`, and `zorder`.
 3. Searches configured image roots for a file whose basename matches the remaining alias.
 
+Exact matching is case-sensitive: `show Sylvi test1` does not match `sylvi test1.png`. A case mismatch is shown as missing in previews, editor warnings, and the missing-image list. Close-match suggestions and image picker searches remain case-insensitive.
+
 Example:
 
 - `show nyxira maid expressionless mop talk at center with dissolve`
@@ -59,7 +61,7 @@ Example:
 - `renpyImagePreview.searchRoots`: folders to scan for images.
 - `renpyImagePreview.maxHoverMatches`: how many matched paths to list in the hover.
 - `renpyImagePreview.markMissingImages`: whether unresolved static `show` and `scene` image names should be marked with a warning in the editor.
-- `renpyImagePreview.ignoredStaticImageNames`: static image aliases to ignore for missing-image warnings and the missing-image quick list. Default: `black`, `blank`, `white`.
+- `renpyImagePreview.ignoredStaticImageNames`: case-sensitive static image aliases to ignore for missing-image warnings and the missing-image quick list. Default: `black`, `blank`, `white`.
 - `renpyImagePreview.keepImagePickerOpen`: keep the image selector panel open after insertion. Default: `true`.
 
 ## Missing image warnings

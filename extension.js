@@ -524,8 +524,10 @@ async function resolveReference(document, reference, state) {
   }
 
   const suggestions = [];
+  const suggestionAlias = normalizedAlias.toLowerCase();
   for (const [key, files] of index.byBaseName.entries()) {
-    if (key.startsWith(normalizedAlias) || normalizedAlias.startsWith(key) || key.includes(normalizedAlias)) {
+    const suggestionKey = key.toLowerCase();
+    if (suggestionKey.startsWith(suggestionAlias) || suggestionAlias.startsWith(suggestionKey) || suggestionKey.includes(suggestionAlias)) {
       for (const file of files) {
         suggestions.push(file);
         if (suggestions.length >= 5) {
@@ -587,8 +589,8 @@ async function indexImages(directoryPath, workspaceRoot, index) {
       continue;
     }
 
-    const extension = path.extname(entry.name).toLowerCase();
-    if (!IMAGE_EXTENSIONS.has(extension)) {
+    const extension = path.extname(entry.name);
+    if (!IMAGE_EXTENSIONS.has(extension.toLowerCase())) {
       continue;
     }
 
@@ -612,7 +614,6 @@ async function indexImages(directoryPath, workspaceRoot, index) {
 
 function normalizeKey(value) {
   return value
-    .toLowerCase()
     .replace(/[._-]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();

@@ -18,6 +18,7 @@
     "Other"
   ],
   "scripts": {
+    "test": "node --test",
     "package": "vsce package"
   },
   "activationEvents": [
@@ -91,7 +92,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Static show/scene image aliases to ignore when checking missing image diagnostics and the missing-image quick list."
+          "description": "Case-sensitive static show/scene image aliases to ignore when checking missing image diagnostics and the missing-image quick list."
         },
         "renpyImagePreview.keepImagePickerOpen": {
           "type": "boolean",
